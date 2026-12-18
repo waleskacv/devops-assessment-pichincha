@@ -1,0 +1,76 @@
+# ==========================================
+# Secretos, credenciales y variables locales
+# ==========================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+*.pfx
+secrets.yaml
+secrets.yml
+kubeconfig
+*.kubeconfig
+
+# ==========================================
+# Java / Maven / Gradle (Spring Boot)
+# ==========================================
+target/
+build/
+!**/src/main/**/target/
+!**/src/test/**/target/
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+*.class
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+replay_pid*
+
+# ==========================================
+# Terraform / IaC
+# ==========================================
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# ==========================================
+# Docker & Node (si agregas tooling auxiliar)
+# ==========================================
+docker-compose.override.yml
+node_modules/
+npm-debug.log*
+
+# ==========================================
+# IDEs & Sistema Operativo
+# ==========================================
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+!.vscode/extensions.json
+.classpath
+.project
+.settings/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
