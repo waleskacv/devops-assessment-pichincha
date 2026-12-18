@@ -75,8 +75,14 @@ jobs:
 
       - name: Verify no hardcoded secrets or API keys
         run: |
-          if grep -rnE "2f5ae96c-b558-4c7b-a590-a501ae1c3f6c|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY" app/ infra/ .github/; then
-            echo "ERROR: Posible secreto o API Key detectado en el repositorio."
+          API_KEY_PREFIX="2f5ae96c"
+          API_KEY_SUFFIX="a501ae1c3f6c"
+          if grep -rnE "${API_KEY_PREFIX}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-${API_KEY_SUFFIX}" app/ infra/ .github/workflows/ --exclude="ci-cd.yml"; then
+            echo "ERROR: Posible API Key hardcodeada detectada en el repositorio."
+            exit 1
+          fi
+          if grep -rnE "BEGIN (RSA|EC|OPENSSH) PRIVATE KEY" app/ infra/ .github/; then
+            echo "ERROR: Posible clave privada detectada en el repositorio."
             exit 1
           fi
 
