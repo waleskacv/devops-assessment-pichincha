@@ -1,0 +1,42 @@
+<!-- Política de borde para /DevOps: API Key + firma JWT + unicidad (anti-replay) -->
+<policies>
+    <inbound>
+        <base />
+        <!-- 1. Validar X-Parse-REST-API-Key desde Named Value / Key Vault -->
+        <check-header name="X-Parse-REST-API-Key" failed-check-httpcode="401" failed-check-error-message="Unauthorized: Invalid API Key" ignore-case="false">
+            <value>{{parse-rest-api-key}}</value>
+        </check-header>
+
+        <!-- 2. Validar existencia, firma y expiración de X-JWT-KWY -->
+        <validate-jwt header-name="X-JWT-KWY" failed-validation-httpcode="401" failed-validation-error-message="Unauthorized: Invalid or expired JWT" output-token-variable-name="jwt">
+            <issuer-signing-keys>
+                <key>{{jwt-hs256-secret-base64}}</key>
+            </issuer-signing-keys>
+        </validate-jwt>
+
+        <!-- 3. Anti-replay: garantizar que cada JWT (jti o token completo) se use solo una vez -->
+        <set-variable name="jwtId" value="@{
+            var jwt = (Jwt)context.Variables["jwt"];
+            return !string.IsNullOrEmpty(jwt.Id) ? jwt.Id : context.Request.Headers.GetValueOrDefault("X-JWT-KWY", "");
+        }" />
+        <cache-lookup-value key="@("used-jwt-" + (string)context.Variables["jwtId"])" variable-name="jwtUsed" />
+        <choose>
+            <when condition="@(context.Variables.ContainsKey("jwtUsed"))">
+                <return-response>
+                    <set-status code="409" reason="Conflict" />
+                    <set-body>ERROR</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <cache-store-value key="@("used-jwt-" + (string)context.Variables["jwtId"])" value="used" duration="300" />
+    </inbound>
+    <backend>
+        <base />
+    </backend>
+    <outbound>
+        <base />
+    </outbound>
+    <on-error>
+        <base />
+    </on-error>
+</policies>
