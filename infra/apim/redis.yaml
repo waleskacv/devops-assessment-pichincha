@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jwt-replay-cache
+  namespace: devops-pichincha
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jwt-replay-cache
+  template:
+    metadata:
+      labels:
+        app: jwt-replay-cache
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command: ["redis-server", "--save", "", "--appendonly", "no"]
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jwt-replay-cache-svc
+  namespace: devops-pichincha
+spec:
+  type: ClusterIP
+  selector:
+    app: jwt-replay-cache
+  ports:
+    - port: 6379
+      targetPort: 6379
