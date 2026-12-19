@@ -33,10 +33,11 @@ AKS Cluster (aks-devops-pichincha / namespace: devops-pichincha)
 ```text
 devops-assessment-pichincha/
 ├── .github/workflows/
-│   └── ci-cd.yml        # Pipeline CI/CD (build, test, JaCoCo, análisis estático, Docker y deploy a AKS)
+│   └── deploy.yml       # Pipeline CI/CD (build, test, JaCoCo, análisis estático, Docker, rollback y deploy a AKS)
 ├── app/                 # Microservicio (Java 21 + Spring Boot + Gradle, TDD, Dockerfile)
 ├── infra/               # Manifiestos IaC (Kubernetes, HPA, Redis y política XML de APIM)
 ├── docs/                # Diagrama de arquitectura, estrategia de JWT y evidencias
+├── azure-pipelines.yml  # Pipeline espejo en Azure DevOps (solo lectura / gate de gobernanza)
 ├── .gitignore
 ├── .editorconfig
 └── README.md
