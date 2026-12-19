@@ -10,6 +10,6 @@ public record DevOpsRequest(
         @NotBlank String message,
         @NotBlank String to,
         @NotBlank String from,
-        @NotNull @Positive @JsonProperty("time ToLifeSec") Integer timeToLifeSec
+        @NotNull @Positive @JsonProperty("timeToLifeSec") Integer timeToLifeSec
 ) {
 }
