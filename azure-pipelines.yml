@@ -24,10 +24,10 @@ variables:
 
 stages:
   - stage: CI
-    displayName: "1. Build, Test & Static Review"
+    displayName: "1. CI (Tests, SonarQube & Snyk)"
     jobs:
-      - job: BuildTestCoverage
-        displayName: "Gradle Build, TDD & JaCoCo"
+      - job: TestsAndJaCoCo
+        displayName: "1.1 Build, Tests & JaCoCo Coverage"
         steps:
           - checkout: self
             displayName: "Checkout repository"
@@ -40,20 +40,87 @@ stages:
               jdkSourceOption: "PreInstalled"
 
           - script: |
+              set -euo pipefail
               cd app
               chmod +x gradlew
-              ./gradlew clean check jacocoTestCoverageVerification --no-daemon
-            displayName: "Build, test and verify JaCoCo coverage"
+              if ! ./gradlew clean check jacocoTestCoverageVerification --no-daemon; then
+                echo "##vso[task.logissue type=error]Fallo en pruebas unitarias o cobertura JaCoCo. Se bloquea el avance de stages."
+                exit 1
+              fi
+            displayName: "Run tests & JaCoCo verification"
+
+          - task: PublishBuildArtifacts@1
+            condition: succeededOrFailed()
+            displayName: "Publish JaCoCo coverage report"
+            inputs:
+              PathtoPublish: "app/build/reports/jacoco/test"
+              ArtifactName: "JaCoCoReport"
+              publishLocation: "Container"
+
+      - job: SonarQubeGate
+        displayName: "1.2 SonarQube Quality Gate"
+        dependsOn: TestsAndJaCoCo
+        steps:
+          - checkout: self
+            displayName: "Checkout repository"
 
           - script: |
               set -euo pipefail
-              PATTERN='2f5ae96c-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-a501ae1c3f6c'
-              if grep -rnE --exclude="ci-cd.yml" --exclude="azure-pipelines.yml" "$PATTERN" app/ infra/ .github/workflows/; then
-                echo "ERROR: Posible API Key hardcodeada detectada."
+              if grep -rnE "BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY" app/ infra/ .github/; then
+                echo "##vso[task.logissue type=error]Clave privada detectada en el repositorio."
                 exit 1
               fi
-              echo "OK: Revisión estática de secretos superada."
-            displayName: "Static security scan (no hardcoded secrets)"
+            displayName: "Static secret check"
+
+          - script: |
+              set -euo pipefail
+              if [ -z "${SONAR_TOKEN:-}" ]; then
+                echo "##vso[task.logissue type=error]Falta variable secreta SONAR_TOKEN en Azure Pipelines; no se puede validar cobertura/Quality Gate."
+                exit 1
+              fi
+              echo "Ejecutando análisis SonarQube con espera de Quality Gate..."
+              if command -v sonar-scanner >/dev/null 2>&1; then
+                sonar-scanner -Dsonar.qualitygate.wait=true -Dsonar.token="${SONAR_TOKEN}"
+              else
+                echo "##vso[task.logissue type=error]sonar-scanner no está instalado en el agente. Configure el task de SonarQube (Prepare/Run/Publish) para bloquear por cobertura."
+                exit 1
+              fi
+            displayName: "SonarQube scan & Quality Gate (blocking)"
+
+      - job: SnykSecurityGate
+        displayName: "1.3 Snyk Vulnerability Gate"
+        dependsOn: SonarQubeGate
+        steps:
+          - checkout: self
+            displayName: "Checkout repository"
+
+          - script: |
+              set -euo pipefail
+              if [ -z "${SNYK_TOKEN:-}" ]; then
+                echo "##vso[task.logissue type=error]Falta variable secreta SNYK_TOKEN en Azure Pipelines; se bloquea el pipeline por seguridad."
+                exit 1
+              fi
+              if ! command -v snyk >/dev/null 2>&1; then
+                npm install -g snyk --silent
+              fi
+              snyk auth "${SNYK_TOKEN}"
+              set +e
+              snyk test --file=app/build.gradle --severity-threshold=high --json-file-output=snyk-report.json
+              SNYK_EXIT=$?
+              set -e
+              if [ "$SNYK_EXIT" -ne 0 ]; then
+                echo "##vso[task.logissue type=error]Snyk detectó vulnerabilidades (exit=${SNYK_EXIT}). Revise snyk-report.json para el detalle."
+                exit "$SNYK_EXIT"
+              fi
+            displayName: "Snyk scan & report failure reason"
+
+          - task: PublishBuildArtifacts@1
+            condition: succeededOrFailed()
+            displayName: "Publish Snyk JSON report"
+            inputs:
+              PathtoPublish: "snyk-report.json"
+              ArtifactName: "SnykReport"
+              publishLocation: "Container"
 
   - stage: ReleaseGovernance
     displayName: "2. Production Gate (Read-Only)"
