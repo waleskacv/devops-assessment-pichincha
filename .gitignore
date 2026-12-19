@@ -20,12 +20,16 @@ kubeconfig
 # ==========================================
 target/
 build/
+.gradle/
+app/.gradle/
 !**/src/main/**/target/
 !**/src/test/**/target/
 .mvn/timing.properties
 .mvn/wrapper/maven-wrapper.jar
 *.class
 *.jar
+!app/gradle/wrapper/gradle-wrapper.jar
+!**/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.ear
 *.log
