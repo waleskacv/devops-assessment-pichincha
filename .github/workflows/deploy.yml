@@ -149,7 +149,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check if image tag already exists in GHCR
+        id: check_image
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${{ github.repository_owner }}/devops-microservice:${IMAGE_TAG}"
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "La imagen ${IMAGE} ya existe en GHCR. Se omitirá build/push."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "La imagen ${IMAGE} no existe en GHCR. Se procederá a compilar y publicar."
+          fi
+
       - name: Build and push Docker image
+        if: steps.check_image.outputs.exists == 'false'
         env:
           IMAGE_TAG: ${{ steps.tag.outputs.value }}
           ENABLE_CD_DEPLOY: ${{ vars.ENABLE_CD_DEPLOY }}
