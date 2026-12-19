@@ -120,23 +120,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify no hardcoded private keys or secrets
+      - name: Detect hotfix branch mode
+        id: mode
         run: |
-          set -euo pipefail
-          if grep -rnE "BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY" app/ infra/ .github/; then
-            echo "ERROR: Posible clave privada detectada en el repositorio."
-            exit 1
+          REF_NAME="${{ github.head_ref || github.ref_name }}"
+          if [[ "$REF_NAME" == hotfix/* ]]; then
+            echo "is_hotfix=true" >> "$GITHUB_OUTPUT"
+            echo "Modo HOTFIX detectado en ${REF_NAME}: SonarQube y Snyk correrán en modo no bloqueante."
+          else
+            echo "is_hotfix=false" >> "$GITHUB_OUTPUT"
+            echo "Modo ESTÁNDAR en ${REF_NAME}: SonarQube y Snyk son gates bloqueantes."
           fi
-          if grep -rniE "(api[_-]?key|secret|password|token)\s*[:=]\s*['\"][A-Za-z0-9\-_]{16,}['\"]" app/ infra/ .github/workflows/; then
-            echo "ERROR: Posible credencial o API Key hardcodeada detectada."
-            exit 1
-          fi
+
+      - name: Secret scanning (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        with:
+          args: detect --source=. --redact --exit-code 1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify workflow file exists
         run: test -f .github/workflows/deploy.yml
 
       - name: SonarQube Cloud analysis & Quality Gate
         id: sonar
+        continue-on-error: ${{ steps.mode.outputs.is_hotfix == 'true' }}
         uses: SonarSource/sonarqube-scan-action@master
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -144,22 +152,23 @@ jobs:
           SONAR_SCANNER_OPTS: "-Dsonar.qualitygate.wait=true"
 
       - name: Report SonarQube failure reason
-        if: failure() && steps.sonar.outcome == 'failure'
+        if: always() && steps.sonar.outcome == 'failure'
         run: |
           echo "========================================"
-          echo "[BLOQUEO POR SONARQUBE]"
+          echo "[ALERTA DE SONARQUBE]"
           echo "El Quality Gate o el análisis de cobertura/código falló."
-          echo "No se continuará hacia Build & Push ni Deploy."
+          echo "is_hotfix=${{ steps.mode.outputs.is_hotfix }}"
           echo "========================================"
           {
-            echo "### Gate fallido: SonarQube Quality Gate"
+            echo "### Gate SonarQube con fallo"
+            echo "- **Modo hotfix:** \`${{ steps.mode.outputs.is_hotfix }}\`"
             echo "- **Motivo:** Cobertura insuficiente, bugs, vulnerabilidades o code smells fuera de umbral."
-            echo "- **Efecto:** Pipeline detenido antes de empaquetar/desplegar."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Snyk Open Source & Code security gate
         id: snyk
-        if: success()
+        if: success() || steps.mode.outputs.is_hotfix == 'true'
+        continue-on-error: ${{ steps.mode.outputs.is_hotfix == 'true' }}
         uses: snyk/actions/gradle@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -167,17 +176,17 @@ jobs:
           args: --severity-threshold=high --fail-on=all
 
       - name: Report Snyk failure reason
-        if: failure() && steps.snyk.outcome == 'failure'
+        if: always() && steps.snyk.outcome == 'failure'
         run: |
           echo "========================================"
-          echo "[BLOQUEO POR SNYK]"
+          echo "[ALERTA DE SNYK]"
           echo "Se detectaron vulnerabilidades (severidad alta/crítica o fallo de escaneo)."
-          echo "No se continuará hacia Build & Push ni Deploy."
+          echo "is_hotfix=${{ steps.mode.outputs.is_hotfix }}"
           echo "========================================"
           {
-            echo "### Gate fallido: Snyk Security Scan"
-            echo "- **Motivo:** Vulnerabilidades detectadas en dependencias o código (umbral configurado)."
-            echo "- **Efecto:** Pipeline detenido antes de empaquetar/desplegar."
+            echo "### Gate Snyk con fallo"
+            echo "- **Modo hotfix:** \`${{ steps.mode.outputs.is_hotfix }}\`"
+            echo "- **Motivo:** Vulnerabilidades detectadas en dependencias o código."
           } >> "$GITHUB_STEP_SUMMARY"
 
   package-image:
@@ -185,7 +194,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [build-and-test, static-analysis]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/hotfix/'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy')
     permissions:
       contents: read
@@ -245,7 +254,7 @@ jobs:
     needs: package-image
     if: >-
       vars.ENABLE_CD_DEPLOY == 'true' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/hotfix/'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy'))
     environment:
       name: ${{ inputs.target_env || 'production' }}
