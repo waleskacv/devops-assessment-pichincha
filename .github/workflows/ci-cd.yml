@@ -230,10 +230,37 @@ jobs:
             exit 1
           fi
 
+  notify-deploy:
+    name: Notify Deploy (Simulated)
+    runs-on: ubuntu-latest
+    needs: deploy-production
+    if: always() && needs.deploy-production.result != 'skipped'
+    steps:
+      - name: Simulated deploy notification
+        run: |
+          echo "========================================"
+          echo "[NOTIFICACIÓN SIMULADA - DEPLOY]"
+          echo "Estado:   ${{ needs.deploy-production.outputs.result || needs.deploy-production.result }}"
+          echo "Entorno:  ${{ needs.deploy-production.outputs.env }}"
+          echo "Versión:  ${{ needs.deploy-production.outputs.version }}"
+          echo "Actor:    ${{ github.actor }}"
+          echo "Run URL:  ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          echo "========================================"
+
+          {
+            echo "### Notificación de Deploy (simulada)"
+            echo "- **Estado:** ${{ needs.deploy-production.outputs.result || needs.deploy-production.result }}"
+            echo "- **Entorno:** ${{ needs.deploy-production.outputs.env }}"
+            echo "- **Versión/SHA:** ${{ needs.deploy-production.outputs.version }}"
+            echo "- **Ejecutado por:** ${{ github.actor }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   manual-rollback:
     name: Manual Rollback in AKS
     runs-on: ubuntu-latest
+    needs: notify-deploy
     if: >-
+      always() &&
       vars.ENABLE_CD_DEPLOY == 'true' &&
       github.event_name == 'workflow_dispatch' &&
       inputs.action == 'rollback'
@@ -285,43 +312,27 @@ jobs:
           echo "result=manual-rollback-success" >> "$GITHUB_OUTPUT"
           kubectl get pods -n "${AKS_NAMESPACE}" -l app=devops-microservice -o wide
 
-  notify:
-    name: Notify Result (Simulated)
+  notify-rollback:
+    name: Notify Rollback (Simulated)
     runs-on: ubuntu-latest
-    needs: [deploy-production, manual-rollback]
-    if: >-
-      always() &&
-      (needs.deploy-production.result != 'skipped' || needs.manual-rollback.result != 'skipped')
+    needs: manual-rollback
+    if: always() && needs.manual-rollback.result != 'skipped'
     steps:
-      - name: Simulated email notification
+      - name: Simulated rollback notification
         run: |
-          if [ "${{ needs.manual-rollback.result }}" != "skipped" ]; then
-            ACTION="ROLLBACK MANUAL"
-            STATUS="${{ needs.manual-rollback.result }}"
-            DETAIL="Revisión: ${{ needs.manual-rollback.outputs.revision }}"
-            TARGET_ENV="${{ needs.manual-rollback.outputs.env }}"
-          else
-            ACTION="DEPLOY"
-            STATUS="${{ needs.deploy-production.outputs.result || needs.deploy-production.result }}"
-            DETAIL="Versión/SHA: ${{ needs.deploy-production.outputs.version }}"
-            TARGET_ENV="${{ needs.deploy-production.outputs.env }}"
-          fi
-
           echo "========================================"
-          echo "[NOTIFICACIÓN SIMULADA]"
-          echo "Acción:   ${ACTION}"
-          echo "Estado:   ${STATUS}"
-          echo "Entorno:  ${TARGET_ENV}"
-          echo "Detalle:  ${DETAIL}"
-          echo "Actor:    ${{ github.actor }}"
-          echo "Run URL:  ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          echo "[NOTIFICACIÓN SIMULADA - ROLLBACK]"
+          echo "Estado:    ${{ needs.manual-rollback.outputs.result || needs.manual-rollback.result }}"
+          echo "Entorno:   ${{ needs.manual-rollback.outputs.env }}"
+          echo "Revisión:  ${{ needs.manual-rollback.outputs.revision }}"
+          echo "Actor:     ${{ github.actor }}"
+          echo "Run URL:   ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           echo "========================================"
 
           {
-            echo "### Notificación simulada"
-            echo "- **Acción:** ${ACTION}"
-            echo "- **Estado:** ${STATUS}"
-            echo "- **Entorno:** ${TARGET_ENV}"
-            echo "- **Detalle:** ${DETAIL}"
+            echo "### Notificación de Rollback (simulada)"
+            echo "- **Estado:** ${{ needs.manual-rollback.outputs.result || needs.manual-rollback.result }}"
+            echo "- **Entorno:** ${{ needs.manual-rollback.outputs.env }}"
+            echo "- **Revisión:** ${{ needs.manual-rollback.outputs.revision }}"
             echo "- **Ejecutado por:** ${{ github.actor }}"
           } >> "$GITHUB_STEP_SUMMARY"
