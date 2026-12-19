@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           PATTERN='2f5ae96c-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-a501ae1c3f6c'
-          if grep -rnE --exclude="ci-cd.yml" "$PATTERN" app/ infra/ .github/workflows/; then
+          if grep -rnE --exclude="deploy.yml" "$PATTERN" app/ infra/ .github/workflows/; then
             echo "ERROR: Posible API Key hardcodeada detectada en el repositorio."
             exit 1
           fi
@@ -116,7 +116,7 @@ jobs:
           fi
 
       - name: Verify workflow file exists
-        run: test -f .github/workflows/ci-cd.yml
+        run: test -f .github/workflows/deploy.yml
 
   package-image:
     name: Build & Push Container Image
