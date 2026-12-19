@@ -1,0 +1,78 @@
+trigger:
+  branches:
+    include:
+      - master
+      - develop
+      - feature/*
+      - release/*
+      - hotfix/*
+      - fix/*
+
+pr:
+  branches:
+    include:
+      - master
+      - develop
+
+pool:
+  vmImage: "ubuntu-latest"
+
+variables:
+  AKS_NAMESPACE: "devops-pichincha"
+  AKS_DEPLOYMENT: "devops-microservice"
+  ENABLE_AKS_WRITE: "false" # Evita doble actualización de pods junto a GitHub Actions
+
+stages:
+  - stage: CI
+    displayName: "1. Build, Test & Static Review"
+    jobs:
+      - job: BuildTestCoverage
+        displayName: "Gradle Build, TDD & JaCoCo"
+        steps:
+          - checkout: self
+            displayName: "Checkout repository"
+
+          - task: JavaToolInstaller@0
+            displayName: "Set up JDK 21"
+            inputs:
+              versionSpec: "21"
+              jdkArchitectureOption: "x64"
+              jdkSourceOption: "PreInstalled"
+
+          - script: |
+              cd app
+              chmod +x gradlew
+              ./gradlew clean check jacocoTestCoverageVerification --no-daemon
+            displayName: "Build, test and verify JaCoCo coverage"
+
+          - script: |
+              set -euo pipefail
+              PATTERN='2f5ae96c-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-a501ae1c3f6c'
+              if grep -rnE --exclude="ci-cd.yml" --exclude="azure-pipelines.yml" "$PATTERN" app/ infra/ .github/workflows/; then
+                echo "ERROR: Posible API Key hardcodeada detectada."
+                exit 1
+              fi
+              echo "OK: Revisión estática de secretos superada."
+            displayName: "Static security scan (no hardcoded secrets)"
+
+  - stage: ReleaseGovernance
+    displayName: "2. Production Gate (Read-Only)"
+    dependsOn: CI
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    jobs:
+      - deployment: ProductionGate
+        displayName: "Single-Writer Governance Check"
+        environment: "pichincha-prod-readonly"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: |
+                    echo "========================================"
+                    echo "Azure DevOps Release Gate (Solo Lectura)"
+                    echo "ENABLE_AKS_WRITE = $(ENABLE_AKS_WRITE)"
+                    echo "Namespace / Deploy = $(AKS_NAMESPACE)/$(AKS_DEPLOYMENT)"
+                    echo "Commit = $(Build.SourceVersion)"
+                    echo "Nota: El rollout real lo ejecuta GitHub Actions para evitar doble reinicio de pods."
+                    echo "========================================"
+                  displayName: "Verify single-writer ownership"
