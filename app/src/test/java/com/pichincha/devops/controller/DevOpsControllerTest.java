@@ -31,7 +31,7 @@ class DevOpsControllerTest {
                   "message": "This is a test",
                   "to": "Juan Perez",
                   "from": "Rita Asturia",
-                  "time ToLifeSec": 45
+                  "timeToLifeSec": 45
                 }
                 """;
 
