@@ -28,6 +28,8 @@ on:
 
 env:
   GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+  AKS_NAMESPACE: "devops-pichincha"
+  AKS_DEPLOYMENT: "devops-microservice"
 
 jobs:
   build-and-test:
@@ -111,7 +113,7 @@ jobs:
       - name: Resolve image tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ] && [ "${{ inputs.version }}" != "latest" ]; then
             echo "value=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           else
             echo "value=${{ github.sha }}" >> "$GITHUB_OUTPUT"
@@ -125,7 +127,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and optionally push Docker image
+      - name: Build and push Docker image
         env:
           IMAGE_TAG: ${{ steps.tag.outputs.value }}
           ENABLE_CD_DEPLOY: ${{ vars.ENABLE_CD_DEPLOY }}
@@ -148,10 +150,13 @@ jobs:
     environment:
       name: ${{ inputs.target_env || 'production' }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Resolve deployment metadata
         id: meta
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ] && [ "${{ inputs.version }}" != "latest" ]; then
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           else
             echo "version=${{ github.sha }}" >> "$GITHUB_OUTPUT"
@@ -162,6 +167,33 @@ jobs:
             echo "env=production" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Deploy selected version
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig for AKS
         run: |
-          echo "Desplegando versión ${{ steps.meta.outputs.version }} en entorno ${{ steps.meta.outputs.env }}"
+          set -euo pipefail
+          mkdir -p "$HOME/.kube"
+          printf '%s\n' "${{ secrets.KUBE_CONFIG }}" > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl config current-context
+
+      - name: Deploy selected version to AKS
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.version }}
+          TARGET_ENV: ${{ steps.meta.outputs.env }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${{ github.repository_owner }}/devops-microservice:${IMAGE_TAG}"
+          CONTAINER_NAME=$(kubectl get deploy "${AKS_DEPLOYMENT}" -n "${AKS_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].name}')
+
+          echo "Desplegando ${IMAGE} en ${AKS_NAMESPACE}/${AKS_DEPLOYMENT} (entorno: ${TARGET_ENV})"
+          kubectl set image "deployment/${AKS_DEPLOYMENT}" \
+            -n "${AKS_NAMESPACE}" \
+            "${CONTAINER_NAME}=${IMAGE}"
+
+          kubectl rollout status "deployment/${AKS_DEPLOYMENT}" \
+            -n "${AKS_NAMESPACE}" \
+            --timeout=240s
+
+          kubectl get pods -n "${AKS_NAMESPACE}" -l app=devops-microservice -o wide
