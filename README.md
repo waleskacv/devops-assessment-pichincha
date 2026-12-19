@@ -33,10 +33,11 @@ AKS Cluster (aks-devops-pichincha / namespace: devops-pichincha)
 ```text
 devops-assessment-pichincha/
 ├── .github/workflows/
-│   └── ci-cd.yml        # Pipeline CI/CD (build, test, JaCoCo, análisis estático, Docker y deploy a AKS)
+│   └── deploy.yml       # Pipeline CI/CD (build, test, JaCoCo, análisis estático, Docker, rollback y deploy a AKS)
 ├── app/                 # Microservicio (Java 21 + Spring Boot + Gradle, TDD, Dockerfile)
 ├── infra/               # Manifiestos IaC (Kubernetes, HPA, Redis y política XML de APIM)
 ├── docs/                # Diagrama de arquitectura, estrategia de JWT y evidencias
+├── azure-pipelines.yml  # Pipeline espejo en Azure DevOps (solo lectura / gate de gobernanza)
 ├── .gitignore
 ├── .editorconfig
 └── README.md
@@ -142,15 +143,21 @@ El reporte HTML de cobertura se genera en `app/build/reports/jacoco/test/html/`.
 
 ---
 
-## Pipeline CI/CD (`.github/workflows/ci-cd.yml`)
+## Pipeline CI/CD (`.github/workflows/deploy.yml`)
 
-1. **`Build, Test & Coverage`:** compila con JDK 21 y Gradle, ejecuta pruebas automatizadas (TDD) y verifica la cobertura con JaCoCo publicando el reporte como artefacto.
-2. **`Static Code Review`:** valida la ausencia de secretos/API Keys hardcodeadas y la integridad del workflow.
-3. **`Build & Push Container Image`:** construye la imagen Docker y la publica en GHCR (`ghcr.io/<owner>/devops-microservice:<tag>`) usando el SHA del commit en `master` o el parámetro `version` en ejecución manual (`workflow_dispatch`).
-4. **`Deploy to Target Environment`:** se autentica contra AKS utilizando el secret `KUBE_CONFIG`, actualiza la imagen del deployment `devops-microservice` en `devops-pichincha` y espera confirmación con `kubectl rollout status`.
+El flujo se ejecuta de forma lineal en **GitHub Actions** como único escritor (*Single-Writer*) sobre AKS:
 
-* **Ramas:** `push` en `master`, `feat/**`, `fix/**` y `pull_request` hacia `master`.
-* **Despliegue bajo demanda:** disponible mediante `workflow_dispatch` indicando `version` y `target_env` (`production` / `staging`).
+1. **Build, Test & Coverage:** compila con JDK 21 y Gradle, ejecuta pruebas automatizadas (TDD) y verifica la cobertura con JaCoCo publicando el reporte como artefacto.
+2. **Static Code Review:** valida la ausencia de secretos/API Keys hardcodeadas y la integridad del workflow (`deploy.yml`).
+3. **Build & Push Container Image:** verifica con `docker manifest inspect` si el tag solicitado ya existe en GHCR (`ghcr.io/<owner>/devops-microservice:<tag>`) para respetar la inmutabilidad de versiones. Si no existe, construye la imagen Docker y la publica usando el SHA del commit en `master` o el parámetro `version` en ejecución manual (`workflow_dispatch`).
+4. **Deploy to Target Environment:** se autentica contra AKS utilizando el secret `KUBE_CONFIG`, actualiza la imagen del deployment `devops-microservice` en `devops-pichincha` y espera confirmación con `kubectl rollout status` (con rollback automático si falla).
+5. **Notify Deploy (Simulated):** registra en el *Job Summary* el estado, entorno, versión y URL de la ejecución del despliegue.
+6. **Manual Rollback in AKS:** disponible bajo demanda (`workflow_dispatch` con `action=rollback` y confirmación `confirm_rollback=ROLLBACK`) para revertir a la revisión anterior o a una revisión específica (`rollback_revision`).
+7. **Notify Rollback (Simulated):** registra en el *Job Summary* el detalle de la reversión ejecutada.
+
+- **Ramas:** `push` en `master`, `develop`, `feature/**`, `release/**`, `hotfix/**`, `fix/**` y `pull_request` hacia `master` y `develop`.
+- **Despliegue bajo demanda:** disponible mediante `workflow_dispatch` indicando `action` (`deploy` / `rollback`), `version`, `rollback_revision`, `target_env` (`production` / `staging`) y `confirm_rollback`.
+- **Gobernanza multi-plataforma (`azure-pipelines.yml`):** pipeline espejo de solo lectura en **Azure DevOps** para visibilidad y control de cambios (*Approval Gate*) sin mutar los pods de AKS (`ENABLE_AKS_WRITE=false`).
 
 ---
 
