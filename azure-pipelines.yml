@@ -18,16 +18,22 @@ pool:
   vmImage: "ubuntu-latest"
 
 variables:
-  AKS_NAMESPACE: "devops-pichincha"
-  AKS_DEPLOYMENT: "devops-microservice"
-  ENABLE_AKS_WRITE: "false" # Evita doble actualización de pods junto a GitHub Actions
+  - group: sonar-snyk-secrets
+  - name: AKS_NAMESPACE
+    value: "devops-pichincha"
+  - name: AKS_DEPLOYMENT
+    value: "devops-microservice"
+  - name: ENABLE_AKS_WRITE
+    value: "false" # Evita doble actualización de pods junto a GitHub Actions
+  - name: IS_HOTFIX
+    value: $[ startsWith(variables['Build.SourceBranch'], 'refs/heads/hotfix/') ]
 
 stages:
   - stage: CI
-    displayName: "1. Build, Test & Static Review"
+    displayName: "1. CI (Tests, SonarQube & Snyk)"
     jobs:
-      - job: BuildTestCoverage
-        displayName: "Gradle Build, TDD & JaCoCo"
+      - job: TestsAndJaCoCo
+        displayName: "1.1 Build, Tests & JaCoCo Coverage"
         steps:
           - checkout: self
             displayName: "Checkout repository"
@@ -40,25 +46,150 @@ stages:
               jdkSourceOption: "PreInstalled"
 
           - script: |
+              set -euo pipefail
               cd app
               chmod +x gradlew
-              ./gradlew clean check jacocoTestCoverageVerification --no-daemon
-            displayName: "Build, test and verify JaCoCo coverage"
+              if ! ./gradlew clean check jacocoTestCoverageVerification --no-daemon; then
+                echo "##vso[task.logissue type=error]Fallo en pruebas unitarias o cobertura JaCoCo. Se bloquea el avance de stages."
+                exit 1
+              fi
+            displayName: "Run tests & JaCoCo verification"
+
+          - task: PublishBuildArtifacts@1
+            condition: succeededOrFailed()
+            displayName: "Publish JaCoCo coverage report"
+            inputs:
+              PathtoPublish: "app/build/reports/jacoco/test"
+              ArtifactName: "JaCoCoReport"
+              publishLocation: "Container"
+
+      - job: SonarQubeGate
+        displayName: "1.2 SonarQube Quality Gate"
+        dependsOn: TestsAndJaCoCo
+        steps:
+          - checkout: self
+            displayName: "Checkout repository"
 
           - script: |
               set -euo pipefail
-              PATTERN='2f5ae96c-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-a501ae1c3f6c'
-              if grep -rnE --exclude="ci-cd.yml" --exclude="azure-pipelines.yml" "$PATTERN" app/ infra/ .github/workflows/; then
-                echo "ERROR: Posible API Key hardcodeada detectada."
+              if grep -rnE "BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY" app/ infra/ .github/; then
+                echo "##vso[task.logissue type=error]Clave privada detectada en el repositorio."
                 exit 1
               fi
-              echo "OK: Revisión estática de secretos superada."
-            displayName: "Static security scan (no hardcoded secrets)"
+            displayName: "Static secret check"
+
+          - script: |
+              set -euo pipefail
+              if [ -z "${SONAR_TOKEN:-}" ]; then
+                if [ "$(IS_HOTFIX)" = "True" ]; then
+                  echo "##vso[task.logissue type=warning]HOTFIX: falta SONAR_TOKEN en Azure Pipelines; se continúa sin bloquear."
+                  exit 0
+                fi
+                echo "##vso[task.logissue type=error]Falta variable secreta SONAR_TOKEN en Azure Pipelines; no se puede validar cobertura/Quality Gate."
+                exit 1
+              fi
+
+              if ! command -v sonar-scanner >/dev/null 2>&1; then
+                echo "Instalando sonar-scanner CLI..."
+                SCANNER_VER="6.2.1.4610"
+                curl -sSLo /tmp/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SCANNER_VER}-linux-x64.zip"
+                unzip -qo /tmp/sonar-scanner.zip -d /opt/sonar-scanner
+                export PATH="/opt/sonar-scanner/sonar-scanner-${SCANNER_VER}-linux-x64/bin:${PATH}"
+              fi
+
+              if [ "$(Build.SourceBranch)" = "refs/heads/master" ]; then
+                WAIT_QG="true"
+              else
+                WAIT_QG="false"
+              fi
+
+              echo "Ejecutando análisis SonarQube..."
+              set +e
+              sonar-scanner -Dsonar.qualitygate.wait="${WAIT_QG}" -Dsonar.token="${SONAR_TOKEN}"
+              SONAR_EXIT=$?
+              set -e
+
+              if [ "$SONAR_EXIT" -ne 0 ]; then
+                if [ "$(IS_HOTFIX)" = "True" ]; then
+                  echo "##vso[task.logissue type=warning]HOTFIX: SonarQube Quality Gate falló (exit=${SONAR_EXIT}), pero no bloquea despliegue urgente."
+                  exit 0
+                fi
+                echo "##vso[task.logissue type=error]SonarQube Quality Gate falló (exit=${SONAR_EXIT})."
+                exit "$SONAR_EXIT"
+              fi
+            env:
+              SONAR_TOKEN: $(SONAR_TOKEN)
+            displayName: "SonarQube scan & Quality Gate"
+
+      - job: SnykSecurityGate
+        displayName: "1.3 Snyk Vulnerability Gate"
+        dependsOn: SonarQubeGate
+        steps:
+          - checkout: self
+            displayName: "Checkout repository"
+
+          - task: JavaToolInstaller@0
+            displayName: "Set up JDK 21 for Snyk"
+            inputs:
+              versionSpec: "21"
+              jdkArchitectureOption: "x64"
+              jdkSourceOption: "PreInstalled"
+
+          - script: |
+              set -euo pipefail
+              chmod +x app/gradlew
+
+              if [ -n "${JAVA_HOME_21_X64:-}" ] && [ -d "${JAVA_HOME_21_X64}" ]; then
+                export JAVA_HOME="${JAVA_HOME_21_X64}"
+                export PATH="${JAVA_HOME}/bin:${PATH}"
+              fi
+              echo "Using JAVA_HOME=${JAVA_HOME:-default}"
+              java -version
+
+              if [ -z "${SNYK_TOKEN:-}" ]; then
+                if [ "$(IS_HOTFIX)" = "True" ]; then
+                  echo "##vso[task.logissue type=warning]HOTFIX: falta SNYK_TOKEN en Azure Pipelines; se continúa sin bloquear."
+                  exit 0
+                fi
+                echo "##vso[task.logissue type=error]Falta variable secreta SNYK_TOKEN en Azure Pipelines; se bloquea el pipeline por seguridad."
+                exit 1
+              fi
+              if ! command -v snyk >/dev/null 2>&1; then
+                npm install -g snyk --silent
+              fi
+              snyk auth "${SNYK_TOKEN}"
+              if [ -n "${JAVA_HOME:-}" ]; then
+                export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.java.home=${JAVA_HOME}"
+                export ORG_GRADLE_PROJECT_org_gradle_java_home="${JAVA_HOME}"
+              fi
+              set +e
+              snyk test --file=app/build.gradle --severity-threshold=high --json-file-output=snyk-report.json
+              SNYK_EXIT=$?
+              set -e
+              if [ "$SNYK_EXIT" -ne 0 ]; then
+                if [ "$(IS_HOTFIX)" = "True" ]; then
+                  echo "##vso[task.logissue type=warning]HOTFIX: Snyk detectó vulnerabilidades (exit=${SNYK_EXIT}), pero no bloquea despliegue urgente."
+                  exit 0
+                fi
+                echo "##vso[task.logissue type=error]Snyk detectó vulnerabilidades (exit=${SNYK_EXIT}). Revise snyk-report.json para el detalle."
+                exit "$SNYK_EXIT"
+              fi
+            env:
+              SNYK_TOKEN: $(SNYK_TOKEN)
+            displayName: "Snyk scan & report failure reason"
+
+          - task: PublishBuildArtifacts@1
+            condition: succeededOrFailed()
+            displayName: "Publish Snyk JSON report"
+            inputs:
+              PathtoPublish: "snyk-report.json"
+              ArtifactName: "SnykReport"
+              publishLocation: "Container"
 
   - stage: ReleaseGovernance
     displayName: "2. Production Gate (Read-Only)"
     dependsOn: CI
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/master'), startsWith(variables['Build.SourceBranch'], 'refs/heads/hotfix/')))
     jobs:
       - deployment: ProductionGate
         displayName: "Single-Writer Governance Check"
