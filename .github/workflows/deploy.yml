@@ -106,15 +106,32 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jacoco-report-${{ github.run_id }}
-          path: app/build/reports/jacoco/test/html/
+          path: build/reports/jacoco/test/html/
           retention-days: 14
 
-      - name: Upload JaCoCo XML report for SonarQube
-        if: always() && hashFiles('app/build/reports/jacoco/test/jacocoTestReport.xml') != ''
+      - name: Pack SonarQube inputs (XML + classes)
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sonar-bundle
+          test -f build/reports/jacoco/test/jacocoTestReport.xml
+          test -d build/classes/java/main
+          PATHS=(
+            "app/build/reports/jacoco/test/jacocoTestReport.xml"
+            "app/build/classes/java/main"
+          )
+          if [ -d "build/classes/java/test" ]; then
+            PATHS+=("app/build/classes/java/test")
+          fi
+          tar -C "$GITHUB_WORKSPACE" -czf /tmp/sonar-bundle/sonar-inputs.tar.gz "${PATHS[@]}"
+          ls -lh /tmp/sonar-bundle/sonar-inputs.tar.gz
+
+      - name: Upload SonarQube bundle
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: jacoco-xml-${{ github.run_id }}
-          path: app/build/reports/jacoco/test/jacocoTestReport.xml
+          name: sonar-inputs-${{ github.run_id }}
+          path: /tmp/sonar-bundle/sonar-inputs.tar.gz
           retention-days: 7
 
   static-analysis:
@@ -123,7 +140,7 @@ jobs:
     needs: build-and-test
     if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
     steps:
-      - name: Checkout repository
+      - name: Checkout full repository history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -150,12 +167,19 @@ jobs:
       - name: Verify workflow file exists
         run: test -f .github/workflows/deploy.yml
 
-      - name: Download JaCoCo XML report for SonarQube
-        continue-on-error: true
+      - name: Download and unpack SonarQube inputs
         uses: actions/download-artifact@v4
         with:
-          name: jacoco-xml-${{ github.run_id }}
-          path: app/build/reports/jacoco/test
+          name: sonar-inputs-${{ github.run_id }}
+          path: /tmp/sonar-bundle
+
+      - name: Restore JaCoCo XML and compiled classes
+        run: |
+          set -euo pipefail
+          tar -xzf /tmp/sonar-bundle/sonar-inputs.tar.gz -C .
+          test -f app/build/reports/jacoco/test/jacocoTestReport.xml
+          test -d app/build/classes/java/main
+          ls -la app/build/reports/jacoco/test/jacocoTestReport.xml
 
       - name: SonarQube Cloud analysis & Quality Gate
         id: sonar
@@ -164,7 +188,11 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_SCANNER_OPTS: ${{ github.ref == 'refs/heads/master' && '-Dsonar.qualitygate.wait=true' || '-Dsonar.qualitygate.wait=false' }}
+          SONAR_SCANNER_OPTS: >-
+            -Dsonar.projectBaseDir=${{ github.workspace }}
+            -Dsonar.java.binaries=app/build/classes/java/main
+            -Dsonar.coverage.jacoco.xmlReportPaths=app/build/reports/jacoco/test/jacocoTestReport.xml
+            ${{ github.ref == 'refs/heads/master' && '-Dsonar.qualitygate.wait=true' || '-Dsonar.qualitygate.wait=false' }}
 
       - name: Report SonarQube failure reason
         if: always() && steps.sonar.outcome == 'failure'
