@@ -88,32 +88,34 @@ stages:
                 echo "##vso[task.logissue type=error]Falta variable secreta SONAR_TOKEN en Azure Pipelines; no se puede validar cobertura/Quality Gate."
                 exit 1
               fi
-              echo "Ejecutando análisis SonarQube..."
-              if command -v sonar-scanner >/dev/null 2>&1; then
-                if [ "$(Build.SourceBranch)" = "refs/heads/master" ]; then
-                  WAIT_QG="true"
-                else
-                  WAIT_QG="false"
-                fi
-                set +e
-                sonar-scanner -Dsonar.qualitygate.wait="${WAIT_QG}" -Dsonar.token="${SONAR_TOKEN}"
-                SONAR_EXIT=$?
-                set -e
-                if [ "$SONAR_EXIT" -ne 0 ]; then
-                  if [ "$(IS_HOTFIX)" = "True" ]; then
-                    echo "##vso[task.logissue type=warning]HOTFIX: SonarQube Quality Gate falló (exit=${SONAR_EXIT}), pero no bloquea despliegue urgente."
-                    exit 0
-                  fi
-                  echo "##vso[task.logissue type=error]SonarQube Quality Gate falló (exit=${SONAR_EXIT})."
-                  exit "$SONAR_EXIT"
-                fi
+
+              if ! command -v sonar-scanner >/dev/null 2>&1; then
+                echo "Instalando sonar-scanner CLI..."
+                SCANNER_VER="6.2.1.4610"
+                curl -sSLo /tmp/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SCANNER_VER}-linux-x64.zip"
+                unzip -qo /tmp/sonar-scanner.zip -d /opt/sonar-scanner
+                export PATH="/opt/sonar-scanner/sonar-scanner-${SCANNER_VER}-linux-x64/bin:${PATH}"
+              fi
+
+              if [ "$(Build.SourceBranch)" = "refs/heads/master" ]; then
+                WAIT_QG="true"
               else
+                WAIT_QG="false"
+              fi
+
+              echo "Ejecutando análisis SonarQube..."
+              set +e
+              sonar-scanner -Dsonar.qualitygate.wait="${WAIT_QG}" -Dsonar.token="${SONAR_TOKEN}"
+              SONAR_EXIT=$?
+              set -e
+
+              if [ "$SONAR_EXIT" -ne 0 ]; then
                 if [ "$(IS_HOTFIX)" = "True" ]; then
-                  echo "##vso[task.logissue type=warning]HOTFIX: sonar-scanner no está instalado en el agente; se continúa sin bloquear."
+                  echo "##vso[task.logissue type=warning]HOTFIX: SonarQube Quality Gate falló (exit=${SONAR_EXIT}), pero no bloquea despliegue urgente."
                   exit 0
                 fi
-                echo "##vso[task.logissue type=error]sonar-scanner no está instalado en el agente. Configure el task de SonarQube (Prepare/Run/Publish)."
-                exit 1
+                echo "##vso[task.logissue type=error]SonarQube Quality Gate falló (exit=${SONAR_EXIT})."
+                exit "$SONAR_EXIT"
               fi
             env:
               SONAR_TOKEN: $(SONAR_TOKEN)

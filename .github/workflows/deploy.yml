@@ -173,7 +173,7 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
-          args: --severity-threshold=high --fail-on=all
+          args: --file=app/build.gradle --severity-threshold=high --fail-on=all
 
       - name: Report Snyk failure reason
         if: always() && steps.snyk.outcome == 'failure'
