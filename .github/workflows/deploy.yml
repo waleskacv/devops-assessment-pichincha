@@ -88,7 +88,7 @@ jobs:
         id: jacoco
         run: |
           set +e
-          ./gradlew clean check jacocoTestCoverageVerification --no-daemon
+          ./gradlew clean check jacocoTestReport jacocoTestCoverageVerification --no-daemon
           EXIT_CODE=$?
           set -e
           if [ "$EXIT_CODE" -ne 0 ]; then
@@ -101,13 +101,21 @@ jobs:
             exit "$EXIT_CODE"
           fi
 
-      - name: Upload JaCoCo report
+      - name: Upload JaCoCo HTML report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: jacoco-report-${{ github.run_id }}
           path: app/build/reports/jacoco/test/html/
           retention-days: 14
+
+      - name: Upload JaCoCo XML report for SonarQube
+        if: always() && hashFiles('app/build/reports/jacoco/test/jacocoTestReport.xml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-xml-${{ github.run_id }}
+          path: app/build/reports/jacoco/test/jacocoTestReport.xml
+          retention-days: 7
 
   static-analysis:
     name: Static Code Review (Sonar & Snyk)
@@ -141,6 +149,13 @@ jobs:
 
       - name: Verify workflow file exists
         run: test -f .github/workflows/deploy.yml
+
+      - name: Download JaCoCo XML report for SonarQube
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: jacoco-xml-${{ github.run_id }}
+          path: app/build/reports/jacoco/test
 
       - name: SonarQube Cloud analysis & Quality Gate
         id: sonar
@@ -177,6 +192,16 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Restore Gradle cache for Snyk
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('app/**/*.gradle*', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Snyk Open Source & Code security gate
         id: snyk
         if: success() || steps.mode.outputs.is_hotfix == 'true'
@@ -200,7 +225,19 @@ jobs:
             npm install -g snyk --silent
           fi
           snyk auth "${SNYK_TOKEN}"
-          snyk test --file=app/build.gradle --severity-threshold=high --fail-on=all --json-file-output=snyk-report.json
+
+          attempt=1
+          max_attempts=3
+          until snyk test --file=app/build.gradle --severity-threshold=high --fail-on=all --json-file-output=snyk-report.json; do
+            rc=$?
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              exit "$rc"
+            fi
+            sleep_s=$((attempt * 20))
+            echo "Snyk falló (exit=${rc}); reintentando en ${sleep_s}s (intento ${attempt}/${max_attempts})..."
+            attempt=$((attempt + 1))
+            sleep "$sleep_s"
+          done
 
       - name: Upload Snyk JSON report
         if: always() && hashFiles('snyk-report.json') != ''
