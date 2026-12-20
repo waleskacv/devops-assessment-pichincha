@@ -165,18 +165,50 @@ jobs:
             echo "- **Motivo:** Cobertura insuficiente, bugs, vulnerabilidades o code smells fuera de umbral."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Grant execute permission to Gradle wrapper for Snyk
-        run: chmod +x app/gradlew
+      - name: Set up JDK 21 for Snyk/Gradle
+        id: java21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js for Snyk CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
       - name: Snyk Open Source & Code security gate
         id: snyk
         if: success() || steps.mode.outputs.is_hotfix == 'true'
         continue-on-error: ${{ steps.mode.outputs.is_hotfix == 'true' }}
-        uses: snyk/actions/gradle@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          JAVA_HOME: ${{ steps.java21.outputs.path }}
+          PATH: ${{ steps.java21.outputs.path }}/bin:${{ env.PATH }}
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.java.home=${{ steps.java21.outputs.path }}"
+          ORG_GRADLE_PROJECT_org_gradle_java_home: ${{ steps.java21.outputs.path }}
+        run: |
+          set -euo pipefail
+          chmod +x app/gradlew
+          echo "Using JAVA_HOME=${JAVA_HOME}"
+          java -version
+          if [ -z "${SNYK_TOKEN:-}" ]; then
+            echo "ERROR: Falta SNYK_TOKEN."
+            exit 1
+          fi
+          if ! command -v snyk >/dev/null 2>&1; then
+            npm install -g snyk --silent
+          fi
+          snyk auth "${SNYK_TOKEN}"
+          snyk test --file=app/build.gradle --severity-threshold=high --fail-on=all --json-file-output=snyk-report.json
+
+      - name: Upload Snyk JSON report
+        if: always() && hashFiles('snyk-report.json') != ''
+        uses: actions/upload-artifact@v4
         with:
-          args: --file=app/build.gradle --severity-threshold=high --fail-on=all
+          name: snyk-report-${{ github.run_id }}
+          path: snyk-report.json
+          retention-days: 14
 
       - name: Report Snyk failure reason
         if: always() && steps.snyk.outcome == 'failure'
