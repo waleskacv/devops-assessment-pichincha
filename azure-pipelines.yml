@@ -18,10 +18,15 @@ pool:
   vmImage: "ubuntu-latest"
 
 variables:
-  AKS_NAMESPACE: "devops-pichincha"
-  AKS_DEPLOYMENT: "devops-microservice"
-  ENABLE_AKS_WRITE: "false" # Evita doble actualización de pods junto a GitHub Actions
-  IS_HOTFIX: $[ startsWith(variables['Build.SourceBranch'], 'refs/heads/hotfix/') ]
+  - group: sonar-snyk-secrets
+  - name: AKS_NAMESPACE
+    value: "devops-pichincha"
+  - name: AKS_DEPLOYMENT
+    value: "devops-microservice"
+  - name: ENABLE_AKS_WRITE
+    value: "false" # Evita doble actualización de pods junto a GitHub Actions
+  - name: IS_HOTFIX
+    value: $[ startsWith(variables['Build.SourceBranch'], 'refs/heads/hotfix/') ]
 
 stages:
   - stage: CI
