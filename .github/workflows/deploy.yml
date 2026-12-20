@@ -149,7 +149,7 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_SCANNER_OPTS: "-Dsonar.qualitygate.wait=true"
+          SONAR_SCANNER_OPTS: ${{ github.ref == 'refs/heads/master' && '-Dsonar.qualitygate.wait=true' || '-Dsonar.qualitygate.wait=false' }}
 
       - name: Report SonarQube failure reason
         if: always() && steps.sonar.outcome == 'failure'

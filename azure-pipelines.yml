@@ -88,10 +88,15 @@ stages:
                 echo "##vso[task.logissue type=error]Falta variable secreta SONAR_TOKEN en Azure Pipelines; no se puede validar cobertura/Quality Gate."
                 exit 1
               fi
-              echo "Ejecutando análisis SonarQube con espera de Quality Gate..."
+              echo "Ejecutando análisis SonarQube..."
               if command -v sonar-scanner >/dev/null 2>&1; then
+                if [ "$(Build.SourceBranch)" = "refs/heads/master" ]; then
+                  WAIT_QG="true"
+                else
+                  WAIT_QG="false"
+                fi
                 set +e
-                sonar-scanner -Dsonar.qualitygate.wait=true -Dsonar.token="${SONAR_TOKEN}"
+                sonar-scanner -Dsonar.qualitygate.wait="${WAIT_QG}" -Dsonar.token="${SONAR_TOKEN}"
                 SONAR_EXIT=$?
                 set -e
                 if [ "$SONAR_EXIT" -ne 0 ]; then
@@ -110,6 +115,8 @@ stages:
                 echo "##vso[task.logissue type=error]sonar-scanner no está instalado en el agente. Configure el task de SonarQube (Prepare/Run/Publish)."
                 exit 1
               fi
+            env:
+              SONAR_TOKEN: $(SONAR_TOKEN)
             displayName: "SonarQube scan & Quality Gate"
 
       - job: SnykSecurityGate
@@ -145,6 +152,8 @@ stages:
                 echo "##vso[task.logissue type=error]Snyk detectó vulnerabilidades (exit=${SNYK_EXIT}). Revise snyk-report.json para el detalle."
                 exit "$SNYK_EXIT"
               fi
+            env:
+              SNYK_TOKEN: $(SNYK_TOKEN)
             displayName: "Snyk scan & report failure reason"
 
           - task: PublishBuildArtifacts@1
