@@ -165,6 +165,9 @@ jobs:
             echo "- **Motivo:** Cobertura insuficiente, bugs, vulnerabilidades o code smells fuera de umbral."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Grant execute permission to Gradle wrapper for Snyk
+        run: chmod +x app/gradlew
+
       - name: Snyk Open Source & Code security gate
         id: snyk
         if: success() || steps.mode.outputs.is_hotfix == 'true'

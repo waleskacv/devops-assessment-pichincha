@@ -130,6 +130,7 @@ stages:
 
           - script: |
               set -euo pipefail
+              chmod +x app/gradlew
               if [ -z "${SNYK_TOKEN:-}" ]; then
                 if [ "$(IS_HOTFIX)" = "True" ]; then
                   echo "##vso[task.logissue type=warning]HOTFIX: falta SNYK_TOKEN en Azure Pipelines; se continúa sin bloquear."
