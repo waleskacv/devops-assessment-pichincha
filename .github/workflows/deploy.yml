@@ -106,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jacoco-report-${{ github.run_id }}
-          path: app/build/reports/jacoco/test/html/
+          path: build/reports/jacoco/test/html/
           retention-days: 14
 
       - name: Pack SonarQube inputs (XML + classes)
@@ -114,14 +114,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/sonar-bundle
+          test -f build/reports/jacoco/test/jacocoTestReport.xml
+          test -d build/classes/java/main
           PATHS=(
             "app/build/reports/jacoco/test/jacocoTestReport.xml"
             "app/build/classes/java/main"
           )
-          if [ -d "app/build/classes/java/test" ]; then
+          if [ -d "build/classes/java/test" ]; then
             PATHS+=("app/build/classes/java/test")
           fi
-          tar -czf /tmp/sonar-bundle/sonar-inputs.tar.gz "${PATHS[@]}"
+          tar -C "$GITHUB_WORKSPACE" -czf /tmp/sonar-bundle/sonar-inputs.tar.gz "${PATHS[@]}"
           ls -lh /tmp/sonar-bundle/sonar-inputs.tar.gz
 
       - name: Upload SonarQube bundle
